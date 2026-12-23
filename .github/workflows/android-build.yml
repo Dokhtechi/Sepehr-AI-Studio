@@ -119,6 +119,58 @@ jobs:
             exit 1
           fi
 
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            APKSIGNER=$(command -v apksigner || true)
+          fi
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in $SDK_ROOT/build-tools or PATH"
+            exit 1
+          fi
+
+          APKSIGNER_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+          CERT_DN=$(printf '%s\n' "$APKSIGNER_OUT" | sed -nE 's/.*certificate DN:[[:space:]]*(.*)/\1/p' | head -n 1)
+          CERT_SHA1_RAW=$(printf '%s\n' "$APKSIGNER_OUT" | sed -nE 's/.*certificate SHA-1 digest:[[:space:]]*([0-9a-fA-F]+).*/\1/p' | head -n 1)
+          CERT_SHA256_RAW=$(printf '%s\n' "$APKSIGNER_OUT" | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([0-9a-fA-F]+).*/\1/p' | head -n 1)
+
+          if [ -z "$CERT_SHA1_RAW" ] || [ -z "$CERT_SHA256_RAW" ]; then
+            echo "::error::Failed to extract public signing certificate SHA-1/SHA-256 from APK via apksigner"
+            exit 1
+          fi
+
+          CERT_SHA1=$(printf '%s' "$CERT_SHA1_RAW" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')
+          CERT_SHA256=$(printf '%s' "$CERT_SHA256_RAW" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')
+          EXPECTED_SHA1="0A:B6:A3:6E:3F:5C:8C:E6:C5:70:E9:42:28:0E:23:EA:CF:E2:27:33"
+
+          if [ "$CERT_SHA1" = "$EXPECTED_SHA1" ]; then
+            CERT_SHA1_STATUS="MATCH"
+          else
+            CERT_SHA1_STATUS="MISMATCH"
+          fi
+
+          echo "APK Signing Certificate DN: ${CERT_DN}"
+          echo "APK Signing Certificate SHA-1: ${CERT_SHA1}"
+          echo "APK Signing Certificate SHA-256: ${CERT_SHA256}"
+          echo "Expected SHA-1 Check: ${CERT_SHA1_STATUS}"
+
+          if [ "${{ steps.keystore.outputs.mode }}" = "persistent_secret" ] && [ "$CERT_SHA1_STATUS" != "MATCH" ]; then
+            {
+              echo "## AI Studio Mobile — APK Signing Certificate Verification FAILED"
+              echo ""
+              echo "| Field | Value |"
+              echo "|---|---|"
+              echo "| Signing Mode | \`persistent_secret\` |"
+              echo "| Certificate DN | \`${CERT_DN}\` |"
+              echo "| Actual APK Cert SHA-1 | \`${CERT_SHA1}\` |"
+              echo "| Expected APK Cert SHA-1 | \`${EXPECTED_SHA1}\` |"
+              echo "| Actual APK Cert SHA-256 | \`${CERT_SHA256}\` |"
+              echo "| Verification Status | **MISMATCH — Artifact upload blocked** |"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::APK signing certificate SHA-1 (${CERT_SHA1}) does NOT match expected SHA-1 (${EXPECTED_SHA1}) in persistent_secret mode. Stopping without uploading APK."
+            exit 1
+          fi
+
           APK_BYTES=$(stat -c%s "$APK_PATH")
           APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES/1048576}")
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
@@ -145,8 +197,12 @@ jobs:
           Gradle Version: ${GRADLE_VER}
           JDK Version: ${JDK_VER}
           Signing Mode: ${{ steps.keystore.outputs.mode }}
+          Signing Cert DN: ${CERT_DN}
+          Signing Cert SHA-1: ${CERT_SHA1}
+          Signing Cert SHA-256: ${CERT_SHA256}
+          Signing Cert Expected SHA-1 Check: ${CERT_SHA1_STATUS}
           APK Size: ${APK_MB} MB (${APK_BYTES} bytes)
-          APK SHA-256: ${APK_SHA256}
+          APK File SHA-256: ${APK_SHA256}
           Tests Passed: ${{ steps.tests.outputs.passed }} / ${{ steps.tests.outputs.total }} (Failed: ${{ steps.tests.outputs.failed }})
           EOF
 
@@ -158,6 +214,10 @@ jobs:
             echo "version_code=${VERSION_CODE}"
             echo "app_id=${APP_ID}"
             echo "sha256=${APK_SHA256}"
+            echo "cert_dn=${CERT_DN}"
+            echo "cert_sha1=${CERT_SHA1}"
+            echo "cert_sha256=${CERT_SHA256}"
+            echo "cert_sha1_status=${CERT_SHA1_STATUS}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload Debug APK Artifact (30 days)
@@ -184,6 +244,10 @@ jobs:
             echo "| Version Name / Code | \`${{ steps.apk.outputs.version_name }}\` (versionCode \`${{ steps.apk.outputs.version_code }}\`) |"
             echo "| Commit SHA | \`${{ github.sha }}\` |"
             echo "| Signing Mode | \`${{ steps.keystore.outputs.mode }}\` |"
+            echo "| Signing Cert DN | \`${{ steps.apk.outputs.cert_dn }}\` |"
+            echo "| Signing Cert SHA-1 | \`${{ steps.apk.outputs.cert_sha1 }}\` |"
+            echo "| Signing Cert SHA-256 | \`${{ steps.apk.outputs.cert_sha256 }}\` |"
+            echo "| Expected SHA-1 Check | **${{ steps.apk.outputs.cert_sha1_status }}** |"
             echo "| Artifact Name | \`AI-Studio-Mobile-Debug-APK\` (Retained 30 days) |"
             echo "| Artifact Download | ${{ steps.upload.outputs.artifact-url }} |"
             echo ""

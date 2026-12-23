@@ -60,6 +60,20 @@ jobs:
       - name: Configure Gradle & Cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prepare & Verify Firebase Config (google-services.json)
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -s "app/google-services.json" ]; then
+            echo "Found app/google-services.json in repository checkout."
+          elif [ -n "$GOOGLE_SERVICES_B64" ]; then
+            echo "$GOOGLE_SERVICES_B64" | base64 --decode > app/google-services.json
+            echo "Decoded app/google-services.json from GitHub Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64."
+          else
+            echo "::error::Missing app/google-services.json! Commit app/google-services.json to your private repo or configure ANDROID_GOOGLE_SERVICES_JSON_BASE64 secret."
+            exit 1
+          fi
+
       - name: Ensure gradlew executable & run full test suite
         run: |
           chmod +x gradlew

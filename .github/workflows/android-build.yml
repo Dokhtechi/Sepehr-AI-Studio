@@ -88,6 +88,48 @@ jobs:
             echo "::warning::ANDROID_DEBUG_KEYSTORE_BASE64 secret is not set. Generated an ephemeral CI debug keystore. APK installs cleanly on fresh devices, but to update over an existing AI Studio install or keep Firebase Google Sign-In SHA-1 active, add ANDROID_DEBUG_KEYSTORE_BASE64 in Repository Secrets."
           fi
 
+      - name: Prepare & Verify Firebase Config (google-services.json)
+        id: firebase_config
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -s "app/google-services.json" ]; then
+            echo "source=repo_file" >> "$GITHUB_OUTPUT"
+            echo "Found app/google-services.json in repository checkout."
+          elif [ -n "$GOOGLE_SERVICES_B64" ]; then
+            echo "$GOOGLE_SERVICES_B64" | base64 --decode > app/google-services.json
+            echo "source=github_secret" >> "$GITHUB_OUTPUT"
+            echo "Decoded app/google-services.json from GitHub Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64."
+          else
+            echo "::error::Missing app/google-services.json! Without this file, FirebaseInitProvider cannot initialize Default FirebaseApp and the APK crashes immediately on launch. Either commit app/google-services.json to your private repo or add its Base64 value as Repository Secret ANDROID_GOOGLE_SERVICES_JSON_BASE64."
+            exit 1
+          fi
+
+          python3 - << 'EOF'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          expected_pkg = "com.aistudio.androidstudiomobile.kxrmpq"
+          matched = None
+          for client in data.get("client", []):
+              ci = client.get("client_info", {})
+              pkg = ci.get("android_client_info", {}).get("package_name")
+              if pkg == expected_pkg:
+                  matched = client
+                  break
+          if not matched:
+              print(f"::error::app/google-services.json does not contain package_name '{expected_pkg}'.")
+              sys.exit(1)
+          app_id = matched.get("client_info", {}).get("mobilesdk_app_id", "")
+          api_keys = matched.get("api_key", [])
+          has_key = any(bool(k.get("current_key")) for k in api_keys)
+          if not app_id or not has_key:
+              print("::error::app/google-services.json is missing mobilesdk_app_id or api_key.")
+              sys.exit(1)
+          project_id = data.get("project_info", {}).get("project_id", "")
+          print(f"Verified app/google-services.json: project_id={project_id}, package_name={expected_pkg}, mobilesdk_app_id_present=true, api_key_present=true")
+          EOF
+
       - name: Run Unit & Robolectric Tests (Build Gate)
         id: tests
         run: |
@@ -171,6 +213,27 @@ jobs:
             exit 1
           fi
 
+          AAPT2=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$AAPT2" ] || [ ! -x "$AAPT2" ]; then
+            AAPT2=$(command -v aapt2 || true)
+          fi
+          if [ -z "$AAPT2" ] || [ ! -x "$AAPT2" ]; then
+            echo "::error::aapt2 not found in $SDK_ROOT/build-tools or PATH"
+            exit 1
+          fi
+
+          APK_RESOURCES=$("$AAPT2" dump resources "$APK_PATH")
+          APK_MANIFEST=$("$AAPT2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
+          if ! printf '%s\n' "$APK_RESOURCES" | grep -q "string/google_app_id"; then
+            echo "::error::Compiled APK is missing string/google_app_id resource (google-services.json was not applied). Blocking upload."
+            exit 1
+          fi
+          if ! printf '%s\n' "$APK_MANIFEST" | grep -q "com.google.firebase.provider.FirebaseInitProvider"; then
+            echo "::error::Compiled APK merged AndroidManifest.xml is missing FirebaseInitProvider. Blocking upload."
+            exit 1
+          fi
+          echo "Verified inside APK: string/google_app_id=PRESENT, FirebaseInitProvider=PRESENT"
+
           APK_BYTES=$(stat -c%s "$APK_PATH")
           APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES/1048576}")
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
@@ -201,6 +264,8 @@ jobs:
           Signing Cert SHA-1: ${CERT_SHA1}
           Signing Cert SHA-256: ${CERT_SHA256}
           Signing Cert Expected SHA-1 Check: ${CERT_SHA1_STATUS}
+          Firebase Config Source: ${{ steps.firebase_config.outputs.source }}
+          Firebase APK Verification: google_app_id=PRESENT, FirebaseInitProvider=PRESENT
           APK Size: ${APK_MB} MB (${APK_BYTES} bytes)
           APK File SHA-256: ${APK_SHA256}
           Tests Passed: ${{ steps.tests.outputs.passed }} / ${{ steps.tests.outputs.total }} (Failed: ${{ steps.tests.outputs.failed }})
@@ -248,6 +313,8 @@ jobs:
             echo "| Signing Cert SHA-1 | \`${{ steps.apk.outputs.cert_sha1 }}\` |"
             echo "| Signing Cert SHA-256 | \`${{ steps.apk.outputs.cert_sha256 }}\` |"
             echo "| Expected SHA-1 Check | **${{ steps.apk.outputs.cert_sha1_status }}** |"
+            echo "| Firebase Config Source | \`${{ steps.firebase_config.outputs.source }}\` |"
+            echo "| Firebase APK Check | **google_app_id=PRESENT, FirebaseInitProvider=PRESENT** |"
             echo "| Artifact Name | \`AI-Studio-Mobile-Debug-APK\` (Retained 30 days) |"
             echo "| Artifact Download | ${{ steps.upload.outputs.artifact-url }} |"
             echo ""

@@ -55,6 +55,10 @@ class GeneratedMediaGalleryRepository(private val context: Context) {
         return File(dir, "generated_gallery.json")
     }
 
+    fun clearMemoryCache() {
+        _records.value = emptyList()
+    }
+
     suspend fun loadForUser(userId: String): List<GeneratedImageRecord> = withContext(Dispatchers.IO) {
         val file = indexFile(userId)
         if (!file.exists()) {

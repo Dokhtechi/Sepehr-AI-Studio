@@ -139,9 +139,88 @@ data class BackupFavoriteSnapshot(
     }
 }
 
+data class BackupAudioSessionSnapshot(
+    val id: String,
+    val sessionType: String,
+    val title: String,
+    val modelId: String,
+    val voiceName: String? = null,
+    val secondaryVoiceName: String? = null,
+    val language: String = "fa-IR",
+    val durationSeconds: Int = 0,
+    val transcriptJson: String? = null,
+    val resultText: String? = null,
+    val localFileName: String? = null,
+    val localFilePath: String? = null,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("sessionType", sessionType)
+        put("title", title)
+        put("modelId", modelId)
+        if (!voiceName.isNullOrBlank()) put("voiceName", voiceName)
+        if (!secondaryVoiceName.isNullOrBlank()) put("secondaryVoiceName", secondaryVoiceName)
+        put("language", language)
+        put("durationSeconds", durationSeconds)
+        if (!transcriptJson.isNullOrBlank()) put("transcriptJson", transcriptJson)
+        if (!resultText.isNullOrBlank()) put("resultText", resultText)
+        if (!localFileName.isNullOrBlank()) put("localFileName", localFileName)
+        if (!localFilePath.isNullOrBlank()) put("localFilePath", localFilePath)
+        put("createdAtMillis", createdAtMillis)
+        put("updatedAtMillis", updatedAtMillis)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BackupAudioSessionSnapshot = BackupAudioSessionSnapshot(
+            id = obj.optString("id", ""),
+            sessionType = obj.optString("sessionType", "LIVE_VOICE"),
+            title = obj.optString("title", "Audio Session"),
+            modelId = obj.optString("modelId", "gemini-3.8-live"),
+            voiceName = obj.optString("voiceName", "").ifBlank { null },
+            secondaryVoiceName = obj.optString("secondaryVoiceName", "").ifBlank { null },
+            language = obj.optString("language", "fa-IR"),
+            durationSeconds = obj.optInt("durationSeconds", 0),
+            transcriptJson = obj.optString("transcriptJson", "").ifBlank { null },
+            resultText = obj.optString("resultText", "").ifBlank { null },
+            localFileName = obj.optString("localFileName", "").ifBlank { null },
+            localFilePath = obj.optString("localFilePath", "").ifBlank { null },
+            createdAtMillis = obj.optLong("createdAtMillis", 0L),
+            updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
+        )
+    }
+}
+
+data class BackupVoicePreferenceSnapshot(
+    val voiceName: String,
+    val favorite: Boolean = false,
+    val defaultVoice: Boolean = false,
+    val preferredLanguage: String = "fa-IR",
+    val speechStyle: String? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("voiceName", voiceName)
+        put("favorite", favorite)
+        put("defaultVoice", defaultVoice)
+        put("preferredLanguage", preferredLanguage)
+        if (!speechStyle.isNullOrBlank()) put("speechStyle", speechStyle)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BackupVoicePreferenceSnapshot = BackupVoicePreferenceSnapshot(
+            voiceName = obj.optString("voiceName", ""),
+            favorite = obj.optBoolean("favorite", false),
+            defaultVoice = obj.optBoolean("defaultVoice", false),
+            preferredLanguage = obj.optString("preferredLanguage", "fa-IR"),
+            speechStyle = obj.optString("speechStyle", "").ifBlank { null }
+        )
+    }
+}
+
 data class BackupManifest(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
-    val appVersion: String = "4.0",
+    val appVersion: String = "4.7",
     val createdAtMillis: Long,
     val userId: String,
     val encrypted: Boolean,
@@ -151,6 +230,7 @@ data class BackupManifest(
     val mediaFilesCount: Int,
     val importedChatsCount: Int,
     val memoriesCount: Int,
+    val audioSessionsCount: Int = 0,
     val containsSecrets: Boolean = false,
     val entrySha256Map: Map<String, String> = emptyMap()
 ) {
@@ -166,6 +246,7 @@ data class BackupManifest(
         put("mediaFilesCount", mediaFilesCount)
         put("importedChatsCount", importedChatsCount)
         put("memoriesCount", memoriesCount)
+        put("audioSessionsCount", audioSessionsCount)
         put("containsSecrets", false)
         put("entrySha256Map", JSONObject().apply {
             entrySha256Map.forEach { (k, v) -> put(k, v) }
@@ -198,6 +279,7 @@ data class BackupManifest(
                 mediaFilesCount = obj.optInt("mediaFilesCount", 0),
                 importedChatsCount = obj.optInt("importedChatsCount", 0),
                 memoriesCount = obj.optInt("memoriesCount", 0),
+                audioSessionsCount = obj.optInt("audioSessionsCount", 0),
                 containsSecrets = obj.optBoolean("containsSecrets", false),
                 entrySha256Map = hashes
             )
@@ -257,6 +339,7 @@ data class RestoreResultReport(
     val restoredMediaFiles: Int,
     val restoredProfileAndSettings: Boolean,
     val restoredImportedChats: Int,
+    val restoredAudioSessions: Int = 0,
     val rollbackSnapshotPath: String?,
     val rolledBackOnFailure: Boolean = false
 )

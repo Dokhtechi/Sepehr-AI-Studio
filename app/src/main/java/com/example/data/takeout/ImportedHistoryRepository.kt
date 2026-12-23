@@ -39,6 +39,10 @@ class ImportedHistoryRepository(private val rootFilesDir: File) {
         return File(rootFilesDir, "user_data/$safeUid/imported_media").apply { mkdirs() }
     }
 
+    fun clearMemoryCache() {
+        _conversations.value = emptyList()
+    }
+
     suspend fun loadForUser(userId: String): List<ImportedGeminiConversation> =
         withContext(Dispatchers.IO) {
             val file = storageFile(userId)

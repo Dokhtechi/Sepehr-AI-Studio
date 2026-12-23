@@ -46,6 +46,11 @@ class PersonalProfileRepository(private val rootFilesDir: File) {
         parsed
     }
 
+    fun clearMemoryCache() {
+        loadedUserId = null
+        _bundle.value = UserPersonalProfileBundle()
+    }
+
     fun currentCachedBundle(userId: String): UserPersonalProfileBundle {
         if (loadedUserId == userId) return _bundle.value
         val file = profileFileForUser(userId)

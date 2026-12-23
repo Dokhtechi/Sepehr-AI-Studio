@@ -3,6 +3,7 @@ package com.example.ui.hub
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.auth
 import com.example.data.favorites.FavoritesRepository
 import com.example.data.firebase.FirestoreErrorHandler
 import com.example.data.firebase.FirestoreOperationType
@@ -114,6 +115,8 @@ class ModelHubViewModel(
             favoritesRepository.observeFavorites(userId)
                 .catch { cause ->
                     if (FirestoreErrorHandler.isRealCancellation(cause)) throw cause
+                    val activeUid = runCatching { com.google.firebase.Firebase.auth.currentUser?.uid }.getOrNull()
+                    if (activeUid != userId) return@catch
                     val structured = FirestoreErrorHandler.handleFirestoreError(
                         exception = cause,
                         operation = FirestoreOperationType.LIST,

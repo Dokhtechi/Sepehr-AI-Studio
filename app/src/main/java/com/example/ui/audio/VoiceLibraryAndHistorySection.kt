@@ -298,7 +298,18 @@ fun AudioHistorySection(
 
                 is AudioHistoryState.Error -> {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(text = hState.message, color = MaterialTheme.colorScheme.error)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(text = hState.message, color = MaterialTheme.colorScheme.error)
+                            OutlinedButton(
+                                onClick = viewModel::retryHistorySync,
+                                modifier = Modifier.testTag("audio_history_retry_button")
+                            ) {
+                                Text(if (strings.isPersian) "تلاش مجدد" else "Retry")
+                            }
+                        }
                     }
                 }
 

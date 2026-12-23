@@ -2,6 +2,7 @@ package com.example.data.backup
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import com.example.R
 import com.example.data.media.GeneratedMediaGalleryRepository
 import com.example.data.profile.PersonalProfileRepository
@@ -11,6 +12,8 @@ import com.example.data.takeout.GoogleAccountsRepository
 import com.example.data.takeout.ImportedGeminiConversation
 import com.example.data.takeout.ImportedHistoryRepository
 import com.example.domain.model.StudioSettings
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -31,21 +34,42 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Pluggable persistence bridge for Chats, Favorites, and Settings so Backup/Restore works identically
- * against live Firestore + DataStore in production AND pure in-memory/temp-dir harnesses in JVM tests!
+ * Pluggable persistence bridge for Chats, Favorites, Audio Sessions, Voice Preferences, and Settings
+ * so Backup/Restore works identically against live Firestore + DataStore in production AND pure
+ * in-memory/temp-dir harnesses in JVM tests!
  */
 interface BackupCloudDataBridge {
     suspend fun exportChats(userId: String): List<BackupChatConversationSnapshot>
     suspend fun exportFavorites(userId: String): List<BackupFavoriteSnapshot>
     suspend fun exportSettings(): StudioSettings
+    suspend fun exportAudioSessions(userId: String): List<BackupAudioSessionSnapshot> = emptyList()
+    suspend fun exportVoicePreferences(userId: String): List<BackupVoicePreferenceSnapshot> = emptyList()
     suspend fun restoreChats(userId: String, chats: List<BackupChatConversationSnapshot>, replaceExisting: Boolean): Pair<Int, Int>
     suspend fun restoreFavorites(userId: String, favorites: List<BackupFavoriteSnapshot>, replaceExisting: Boolean)
+    suspend fun restoreAudioSessions(
+        userId: String,
+        sessions: List<BackupAudioSessionSnapshot>,
+        replaceExisting: Boolean,
+        localAudioDir: File? = null
+    ): Int = 0
+    suspend fun restoreVoicePreferences(
+        userId: String,
+        preferences: List<BackupVoicePreferenceSnapshot>,
+        replaceExisting: Boolean
+    ) {}
     suspend fun restoreSettings(settings: StudioSettings)
 }
 
 /**
  * Production Firestore + DataStore implementation of BackupCloudDataBridge.
- * Never exports or imports OAuth tokens, Firebase auth credentials, or API keys.
+ *
+ * Security & firestore.rules compliance:
+ * - Verifies `Firebase.auth.currentUser?.uid == userId` before every read/write so stale account
+ *   state can never trigger cross-UID `PERMISSION_DENIED`.
+ * - Never overwrites existing documents with a new `createdAt = FieldValue.serverTimestamp()`,
+ *   respecting `firestore.rules` immutable `createdAt == resource.data.createdAt` guards on
+ *   `favorites`, `conversations`, `messages`, `audioSessions`, and `voicePreferences`.
+ * - Never exports or imports OAuth tokens, Firebase auth credentials, or API keys.
  */
 class FirestoreBackupDataBridge(
     private val context: Context,
@@ -57,7 +81,17 @@ class FirestoreBackupDataBridge(
         FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
     }
 
+    private suspend fun ensureActiveAuthMatches(userId: String) {
+        val activeUser = Firebase.auth.currentUser
+            ?: throw SecurityException("No signed-in Google account is active for Firestore backup/restore.")
+        if (activeUser.uid != userId) {
+            throw SecurityException("Active Google account changed before Firestore operation. Please retry with the currently signed-in account.")
+        }
+        runCatching { activeUser.getIdToken(false).await() }
+    }
+
     override suspend fun exportChats(userId: String): List<BackupChatConversationSnapshot> {
+        ensureActiveAuthMatches(userId)
         val convDocs = db.collection("users").document(userId)
             .collection("conversations")
             .orderBy("updatedAt", Query.Direction.DESCENDING)
@@ -103,14 +137,64 @@ class FirestoreBackupDataBridge(
     }
 
     override suspend fun exportFavorites(userId: String): List<BackupFavoriteSnapshot> {
+        ensureActiveAuthMatches(userId)
         val snap = db.collection("users").document(userId).collection("favorites").get().await()
         return snap.documents.mapNotNull { doc ->
-            val modelId = doc.getString("modelId")?.ifBlank { null } ?: return@mapNotNull null
+            val modelId = doc.getString("modelId")?.trim()?.ifBlank { null } ?: return@mapNotNull null
             BackupFavoriteSnapshot(
                 modelId = modelId,
                 category = doc.getString("category") ?: "GEMINI",
                 displayName = doc.getString("displayName") ?: modelId,
                 note = doc.getString("note")
+            )
+        }
+    }
+
+    override suspend fun exportAudioSessions(userId: String): List<BackupAudioSessionSnapshot> {
+        ensureActiveAuthMatches(userId)
+        val snap = db.collection("users").document(userId)
+            .collection("audioSessions")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .get()
+            .await()
+
+        return snap.documents.map { doc ->
+            val localPath = doc.getString("localFilePath")?.trim()?.ifBlank { null }
+            val localName = localPath?.let { File(it).name }?.ifBlank { null }
+            BackupAudioSessionSnapshot(
+                id = doc.id,
+                sessionType = doc.getString("sessionType") ?: "LIVE_VOICE",
+                title = doc.getString("title") ?: "Audio Session",
+                modelId = doc.getString("modelId") ?: "gemini-3.8-live",
+                voiceName = doc.getString("voiceName"),
+                secondaryVoiceName = doc.getString("secondaryVoiceName"),
+                language = doc.getString("language") ?: "fa-IR",
+                durationSeconds = doc.getLong("durationSeconds")?.toInt() ?: 0,
+                transcriptJson = doc.getString("transcriptJson"),
+                resultText = doc.getString("resultText"),
+                localFileName = localName,
+                localFilePath = localPath,
+                createdAtMillis = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L,
+                updatedAtMillis = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+            )
+        }
+    }
+
+    override suspend fun exportVoicePreferences(userId: String): List<BackupVoicePreferenceSnapshot> {
+        ensureActiveAuthMatches(userId)
+        val snap = db.collection("users").document(userId)
+            .collection("voicePreferences")
+            .get()
+            .await()
+
+        return snap.documents.mapNotNull { doc ->
+            val voiceName = doc.getString("voiceName")?.trim()?.ifBlank { null } ?: return@mapNotNull null
+            BackupVoicePreferenceSnapshot(
+                voiceName = voiceName,
+                favorite = doc.getBoolean("favorite") ?: false,
+                defaultVoice = doc.getBoolean("defaultVoice") ?: false,
+                preferredLanguage = doc.getString("preferredLanguage") ?: "fa-IR",
+                speechStyle = doc.getString("speechStyle")
             )
         }
     }
@@ -122,6 +206,7 @@ class FirestoreBackupDataBridge(
         chats: List<BackupChatConversationSnapshot>,
         replaceExisting: Boolean
     ): Pair<Int, Int> {
+        ensureActiveAuthMatches(userId)
         val convCol = db.collection("users").document(userId).collection("conversations")
         val existingIds = convCol.get().await().documents.map { it.id }.toSet()
 
@@ -139,44 +224,80 @@ class FirestoreBackupDataBridge(
 
         var restoredConvs = 0
         var restoredMsgs = 0
+        val processedConvIds = HashSet<String>()
 
         for (conv in chats) {
             val safeConvId = sanitizeDocId(conv.id, "conv")
             if (!replaceExisting && safeConvId in existingIds) {
-                continue // Deduplicate in MERGE_DEDUP mode
+                continue // Deduplicate in MERGE_DEDUP mode (never overwrite existing createdAt)
             }
+            if (!processedConvIds.add(safeConvId)) {
+                continue // Avoid duplicate sanitized IDs within the same backup archive
+            }
+
+            // Defensively clear any orphaned message subcollection before writing fresh message docs
+            val msgCol = convCol.document(safeConvId).collection("messages")
+            val existingMsgSnap = msgCol.get().await()
+            val existingMsgIds = if (replaceExisting && !existingMsgSnap.isEmpty) {
+                existingMsgSnap.documents.chunked(350).forEach { chunk ->
+                    val delBatch = db.batch()
+                    chunk.forEach { delBatch.delete(it.reference) }
+                    delBatch.commit().await()
+                }
+                emptySet()
+            } else {
+                existingMsgSnap.documents.map { it.id }.toSet()
+            }
+
+            val safeTemp = if (conv.temperature.isFinite()) conv.temperature.coerceIn(0.0, 2.0) else 1.0
+            val safeTopP = if (conv.topP.isFinite()) conv.topP.coerceIn(0.0, 1.0) else 0.95
+            val safeModelId = conv.modelId.trim().take(128).ifBlank { "gemini-4-hydrogen" }
+            val safeTitle = conv.title.trim().take(160).ifBlank { "Restored Chat" }
+            val safeThinking = conv.thinkingLevel.trim()
+                .takeIf { it in VALID_THINKING_LEVELS }
+                ?: "LOW"
+
             val convPayload = mutableMapOf<String, Any>(
                 "userId" to userId,
-                "title" to conv.title.trim().take(160).ifBlank { "Restored Chat" },
-                "modelId" to conv.modelId.take(128).ifBlank { "gemini-4-hydrogen" },
+                "title" to safeTitle,
+                "modelId" to safeModelId,
                 "lastMessagePreview" to conv.lastMessagePreview.take(300),
                 "messageCount" to conv.messages.size.coerceIn(0, 100000),
-                "temperature" to conv.temperature.coerceIn(0.0, 2.0),
-                "topP" to conv.topP.coerceIn(0.0, 1.0),
+                "temperature" to safeTemp,
+                "topP" to safeTopP,
                 "topK" to conv.topK.coerceIn(1, 100),
                 "maxOutputTokens" to conv.maxOutputTokens.coerceIn(64, 65536),
-                "thinkingLevel" to conv.thinkingLevel.takeIf { it in setOf("NONE", "MINIMAL", "LOW", "MEDIUM", "HIGH") }.orEmpty().ifBlank { "LOW" },
+                "thinkingLevel" to safeThinking,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (conv.systemInstruction.isNotBlank()) {
-                convPayload["systemInstruction"] = conv.systemInstruction.take(4000)
+            val cleanSystemInst = conv.systemInstruction.trim().take(4000)
+            if (cleanSystemInst.isNotEmpty()) {
+                convPayload["systemInstruction"] = cleanSystemInst
             }
             convCol.document(safeConvId).set(convPayload).await()
             restoredConvs++
 
-            val msgCol = convCol.document(safeConvId).collection("messages")
-            conv.messages.chunked(200).forEach { chunk ->
+            val processedMsgIds = HashSet<String>(existingMsgIds)
+            val msgsToWrite = conv.messages.mapNotNull { msg ->
+                val safeMsgId = sanitizeDocId(msg.id, "msg")
+                if (!processedMsgIds.add(safeMsgId)) null else safeMsgId to msg
+            }
+
+            msgsToWrite.chunked(200).forEach { chunk ->
                 val batch = db.batch()
-                chunk.forEach { msg ->
-                    val safeMsgId = sanitizeDocId(msg.id, "msg")
+                chunk.forEach { (safeMsgId, msg) ->
+                    val safeMsgModelId = msg.modelId.trim().take(128).ifBlank { "gemini-4-hydrogen" }
+                    val safeStatus = msg.status.trim()
+                        .takeIf { it in VALID_MESSAGE_STATUSES }
+                        ?: "COMPLETED"
                     val msgPayload = mutableMapOf<String, Any>(
                         "userId" to userId,
                         "conversationId" to safeConvId,
                         "role" to if (msg.role == "model") "model" else "user",
                         "text" to msg.text.take(120_000),
-                        "modelId" to msg.modelId.take(128).ifBlank { "gemini-4-hydrogen" },
-                        "status" to msg.status.takeIf { it in setOf("COMPLETED", "STOPPED_PARTIAL", "ERROR") }.orEmpty().ifBlank { "COMPLETED" },
+                        "modelId" to safeMsgModelId,
+                        "status" to safeStatus,
                         "usedFailover" to msg.usedFailover,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -201,33 +322,176 @@ class FirestoreBackupDataBridge(
         favorites: List<BackupFavoriteSnapshot>,
         replaceExisting: Boolean
     ) {
+        ensureActiveAuthMatches(userId)
         val favCol = db.collection("users").document(userId).collection("favorites")
+        val existingSnap = favCol.get().await()
+        val existingIds = existingSnap.documents.map { it.id }.toSet()
+
         if (replaceExisting) {
-            val existing = favCol.get().await()
-            existing.documents.forEach { it.reference.delete().await() }
+            existingSnap.documents.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
         }
+
+        val processedDocIds = HashSet<String>()
         for (fav in favorites) {
-            val docId = sanitizeDocId(fav.modelId, "fav")
+            val safeModelId = fav.modelId.trim().take(128)
+            if (safeModelId.isEmpty()) continue
+            val docId = sanitizeDocId(safeModelId, "fav")
+            if (!replaceExisting && docId in existingIds) {
+                continue // Deduplicate in MERGE_DEDUP mode: NEVER overwrite existing createdAt!
+            }
+            if (!processedDocIds.add(docId)) {
+                continue // Avoid duplicate sanitized favorite doc IDs in the same backup
+            }
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
-                "modelId" to fav.modelId.take(128),
-                "category" to fav.category.takeIf {
-                    it in setOf("GEMINI", "LIVE", "IMAGES", "VIDEO", "AUDIO", "MUSIC", "AGENTS", "GEMMA")
-                }.orEmpty().ifBlank { "GEMINI" },
-                "displayName" to fav.displayName.take(120).ifBlank { fav.modelId },
+                "modelId" to safeModelId,
+                "category" to fav.category.trim().takeIf { it in VALID_CATEGORIES }.orEmpty().ifBlank { "GEMINI" },
+                "displayName" to fav.displayName.trim().take(120).ifBlank { safeModelId },
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!fav.note.isNullOrBlank()) payload["note"] = fav.note.take(500)
+            val cleanNote = fav.note?.trim()?.take(500)?.ifEmpty { null }
+            if (cleanNote != null) payload["note"] = cleanNote
             favCol.document(docId).set(payload).await()
+        }
+    }
+
+    override suspend fun restoreAudioSessions(
+        userId: String,
+        sessions: List<BackupAudioSessionSnapshot>,
+        replaceExisting: Boolean,
+        localAudioDir: File?
+    ): Int {
+        ensureActiveAuthMatches(userId)
+        val col = db.collection("users").document(userId).collection("audioSessions")
+        val existingSnap = col.get().await()
+        val existingIds = existingSnap.documents.map { it.id }.toSet()
+
+        if (replaceExisting) {
+            existingSnap.documents.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+
+        var restoredCount = 0
+        val processedIds = HashSet<String>()
+        for (session in sessions) {
+            val safeSessionId = sanitizeDocId(session.id, "audio")
+            if (!replaceExisting && safeSessionId in existingIds) {
+                continue // Deduplicate in MERGE_DEDUP mode without mutating createdAt
+            }
+            if (!processedIds.add(safeSessionId)) {
+                continue
+            }
+
+            // Remap local WAV path to the restored saved_audio file on this device if present
+            val resolvedLocalPath = resolveRestoredAudioPath(session, localAudioDir)?.take(500)
+            val safeType = session.sessionType.trim()
+                .takeIf { it in VALID_AUDIO_SESSION_TYPES }
+                ?: "LIVE_VOICE"
+            val safeTitle = session.title.trim().take(160).ifBlank { "Audio Session" }
+            val safeModel = session.modelId.trim().take(128).ifBlank { "gemini-3.8-live" }
+            val safeLang = session.language.trim().take(32).takeIf { it.length >= 2 } ?: "fa-IR"
+
+            val payload = mutableMapOf<String, Any>(
+                "userId" to userId,
+                "sessionType" to safeType,
+                "title" to safeTitle,
+                "modelId" to safeModel,
+                "language" to safeLang,
+                "durationSeconds" to session.durationSeconds.coerceIn(0, 86_400),
+                "audioSavedToCloud" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            session.voiceName?.trim()?.take(64)?.ifEmpty { null }?.let { payload["voiceName"] = it }
+            session.secondaryVoiceName?.trim()?.take(64)?.ifEmpty { null }?.let { payload["secondaryVoiceName"] = it }
+            session.transcriptJson?.take(119_000)?.ifBlank { null }?.let { payload["transcriptJson"] = it }
+            session.resultText?.take(119_000)?.ifBlank { null }?.let { payload["resultText"] = it }
+            if (!resolvedLocalPath.isNullOrBlank()) {
+                payload["localFilePath"] = resolvedLocalPath
+            }
+            col.document(safeSessionId).set(payload).await()
+            restoredCount++
+        }
+        return restoredCount
+    }
+
+    override suspend fun restoreVoicePreferences(
+        userId: String,
+        preferences: List<BackupVoicePreferenceSnapshot>,
+        replaceExisting: Boolean
+    ) {
+        ensureActiveAuthMatches(userId)
+        val col = db.collection("users").document(userId).collection("voicePreferences")
+        val existingSnap = col.get().await()
+        val existingIds = existingSnap.documents.map { it.id }.toSet()
+
+        if (replaceExisting) {
+            existingSnap.documents.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+
+        val processedIds = HashSet<String>()
+        for (pref in preferences) {
+            val safeVoiceName = pref.voiceName.trim().take(64)
+            if (safeVoiceName.isEmpty()) continue
+            val docId = sanitizeDocId(safeVoiceName, "voice")
+            if (!replaceExisting && docId in existingIds) {
+                continue // Deduplicate in MERGE_DEDUP mode without mutating createdAt
+            }
+            if (!processedIds.add(docId)) continue
+
+            val safeLang = pref.preferredLanguage.trim().take(32).takeIf { it.length >= 2 } ?: "fa-IR"
+            val payload = mutableMapOf<String, Any>(
+                "userId" to userId,
+                "voiceName" to safeVoiceName,
+                "favorite" to pref.favorite,
+                "defaultVoice" to pref.defaultVoice,
+                "preferredLanguage" to safeLang,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            pref.speechStyle?.trim()?.take(120)?.ifEmpty { null }?.let { payload["speechStyle"] = it }
+            col.document(docId).set(payload).await()
         }
     }
 
     override suspend fun restoreSettings(settings: StudioSettings) = applySettings(settings)
 
+    private fun resolveRestoredAudioPath(
+        session: BackupAudioSessionSnapshot,
+        localAudioDir: File?
+    ): String? {
+        val fileName = session.localFileName?.trim()?.ifBlank { null }
+            ?: session.localFilePath?.let { File(it).name }?.ifBlank { null }
+        if (localAudioDir != null && !fileName.isNullOrBlank() && !fileName.contains("..")) {
+            val candidate = File(localAudioDir, fileName)
+            if (candidate.exists()) return candidate.absolutePath
+        }
+        val orig = session.localFilePath?.trim()?.ifBlank { null }
+        return if (orig != null && File(orig).exists()) orig else null
+    }
+
     private fun sanitizeDocId(raw: String, prefix: String): String {
         val clean = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
         return clean.ifBlank { "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(14)}" }
+    }
+
+    companion object {
+        private val VALID_THINKING_LEVELS = setOf("NONE", "MINIMAL", "LOW", "MEDIUM", "HIGH")
+        private val VALID_MESSAGE_STATUSES = setOf("COMPLETED", "STOPPED_PARTIAL", "ERROR")
+        private val VALID_CATEGORIES = setOf("GEMINI", "LIVE", "IMAGES", "VIDEO", "AUDIO", "MUSIC", "AGENTS", "GEMMA")
+        private val VALID_AUDIO_SESSION_TYPES = setOf("LIVE_VOICE", "AUDIO_ANALYSIS", "TTS_SINGLE", "TTS_DIALOGUE")
     }
 }
 
@@ -253,6 +517,10 @@ class AppBackupManager(
 ) {
     private val _history = MutableStateFlow<List<BackupHistoryEntry>>(emptyList())
     val history: StateFlow<List<BackupHistoryEntry>> = _history.asStateFlow()
+
+    fun clearCachedHistory() {
+        _history.value = emptyList()
+    }
 
     fun localBackupsDir(userId: String): File {
         val safeUid = GeneratedMediaGalleryRepository.sanitizeUid(userId)
@@ -308,6 +576,8 @@ class AppBackupManager(
 
         val chats = dataBridge.exportChats(userId)
         val favorites = dataBridge.exportFavorites(userId)
+        val audioSessions = dataBridge.exportAudioSessions(userId)
+        val voicePreferences = dataBridge.exportVoicePreferences(userId)
         val settings = dataBridge.exportSettings()
         val profileBundle = profileRepository.loadForUser(userId)
         val importedChats = importedHistoryRepository.loadForUser(userId)
@@ -315,6 +585,8 @@ class AppBackupManager(
 
         val chatsJsonBytes = JSONArray().apply { chats.forEach { put(it.toJson()) } }.toString(2).toByteArray(Charsets.UTF_8)
         val favoritesJsonBytes = JSONArray().apply { favorites.forEach { put(it.toJson()) } }.toString(2).toByteArray(Charsets.UTF_8)
+        val audioSessionsJsonBytes = JSONArray().apply { audioSessions.forEach { put(it.toJson()) } }.toString(2).toByteArray(Charsets.UTF_8)
+        val voicePrefsJsonBytes = JSONArray().apply { voicePreferences.forEach { put(it.toJson()) } }.toString(2).toByteArray(Charsets.UTF_8)
         val settingsJsonBytes = settings.toBackupJson().toString(2).toByteArray(Charsets.UTF_8)
         val profileJsonBytes = profileBundle.toJson().toString(2).toByteArray(Charsets.UTF_8)
         val importedJsonBytes = JSONObject().apply {
@@ -337,6 +609,8 @@ class AppBackupManager(
         val payloadEntries = LinkedHashMap<String, ByteArray>().apply {
             put("data/chats.json", chatsJsonBytes)
             put("data/favorites.json", favoritesJsonBytes)
+            put("data/audio_sessions.json", audioSessionsJsonBytes)
+            put("data/voice_preferences.json", voicePrefsJsonBytes)
             put("data/settings.json", settingsJsonBytes)
             put("data/personal_profile.json", profileJsonBytes)
             put("data/imported_gemini_history.json", importedJsonBytes)
@@ -351,7 +625,7 @@ class AppBackupManager(
 
         val manifest = BackupManifest(
             schemaVersion = BackupManifest.CURRENT_SCHEMA_VERSION,
-            appVersion = "4.0",
+            appVersion = "4.7",
             createdAtMillis = now,
             userId = userId,
             encrypted = encrypted,
@@ -361,6 +635,7 @@ class AppBackupManager(
             mediaFilesCount = mediaEntries.size,
             importedChatsCount = importedChats.size,
             memoriesCount = profileBundle.memories.size,
+            audioSessionsCount = audioSessions.size,
             containsSecrets = false,
             entrySha256Map = shaMap
         )
@@ -522,11 +797,22 @@ class AppBackupManager(
             try {
                 applyValidatedEntries(userId, entries, mode, rollbackFile?.absolutePath)
             } catch (restoreError: Throwable) {
+                // Privacy-safe diagnostic log (mode + exception class only; zero user text or secrets)
+                runCatching {
+                    Log.e(
+                        "AppBackupManager",
+                        "Restore failed in mode=${mode.name}: ${restoreError.javaClass.simpleName}"
+                    )
+                }
                 // Automatic rollback on mid-restore failure!
                 if (rollbackFile != null && rollbackFile.exists()) {
                     runCatching {
                         val rbEntries = readAndValidateZipEntries(rollbackFile.readBytes())
                         applyValidatedEntries(userId, rbEntries, RestoreMode.REPLACE_ALL, rollbackFile.absolutePath)
+                    }.onFailure { rbErr ->
+                        runCatching {
+                            Log.e("AppBackupManager", "Rollback warning: ${rbErr.javaClass.simpleName}")
+                        }
                     }
                 }
                 throw IllegalStateException(
@@ -557,6 +843,7 @@ class AppBackupManager(
         var restoredChats = 0
         var restoredMsgs = 0
         var restoredMedia = 0
+        var restoredAudioSessions = 0
         var restoredProfileSettings = false
         var restoredImported = 0
 
@@ -564,9 +851,10 @@ class AppBackupManager(
         val restoreMediaScope = mode in setOf(RestoreMode.REPLACE_ALL, RestoreMode.MERGE_DEDUP, RestoreMode.MEDIA_ONLY)
         val restoreSettingsProfileScope = mode in setOf(RestoreMode.REPLACE_ALL, RestoreMode.MERGE_DEDUP, RestoreMode.SETTINGS_PROFILE_ONLY)
 
-        // 1. Restore media files first so chat attachments & gallery paths exist immediately
+        val dirMap = userMediaDirectories(userId).toMap()
+
+        // 1. Restore media files first so chat attachments, audio WAVs & gallery paths exist immediately
         if (restoreMediaScope) {
-            val dirMap = userMediaDirectories(userId).toMap()
             dirMap.values.forEach { it.mkdirs() }
             if (replaceExisting) {
                 dirMap["generated_images"]?.listFiles()?.forEach { if (it.isFile) it.delete() }
@@ -590,6 +878,22 @@ class AppBackupManager(
                         }
                     }
                 }
+            }
+
+            // Restore Firestore audioSessions metadata and remap localFilePath to restored saved_audio WAVs
+            entries["data/audio_sessions.json"]?.let { bytes ->
+                val arr = JSONArray(bytes.decodeToString())
+                val sessions = buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        add(BackupAudioSessionSnapshot.fromJson(arr.getJSONObject(i)))
+                    }
+                }
+                restoredAudioSessions = dataBridge.restoreAudioSessions(
+                    userId = userId,
+                    sessions = sessions,
+                    replaceExisting = replaceExisting,
+                    localAudioDir = dirMap["saved_audio"]
+                )
             }
         }
 
@@ -624,7 +928,7 @@ class AppBackupManager(
             }
         }
 
-        // 3. Restore settings, favorites, Personal AI Profile & Opt-In Memory, and connected account metadata
+        // 3. Restore settings, favorites, voice preferences, Personal AI Profile & Opt-In Memory, and connected accounts
         if (restoreSettingsProfileScope) {
             entries["data/settings.json"]?.let { bytes ->
                 val settings = studioSettingsFromBackupJson(JSONObject(bytes.decodeToString()))
@@ -638,6 +942,15 @@ class AppBackupManager(
                     }
                 }
                 dataBridge.restoreFavorites(userId, favs, replaceExisting)
+            }
+            entries["data/voice_preferences.json"]?.let { bytes ->
+                val arr = JSONArray(bytes.decodeToString())
+                val voicePrefs = buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        add(BackupVoicePreferenceSnapshot.fromJson(arr.getJSONObject(i)))
+                    }
+                }
+                dataBridge.restoreVoicePreferences(userId, voicePrefs, replaceExisting)
             }
             entries["data/personal_profile.json"]?.let { bytes ->
                 val bundle = UserPersonalProfileBundle.fromJson(bytes.decodeToString())
@@ -666,6 +979,7 @@ class AppBackupManager(
             restoredMediaFiles = restoredMedia,
             restoredProfileAndSettings = restoredProfileSettings,
             restoredImportedChats = restoredImported,
+            restoredAudioSessions = restoredAudioSessions,
             rollbackSnapshotPath = rollbackPath,
             rolledBackOnFailure = false
         )

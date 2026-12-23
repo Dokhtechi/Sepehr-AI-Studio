@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Backup
@@ -257,9 +259,9 @@ fun BackupRestoreScreen(
                         }
                         Text(
                             text = if (isPersian) {
-                                "شامل تمام چت‌ها، پیام‌ها، تصاویر تولیدشده، فایل‌های صوتی، تنظیمات، مدل‌های برگزیده، پروفایل شخصی، حافظه و تاریخچه واردشده از Gemini (با چک‌سام SHA-256)."
+                                "شامل تمام چت‌ها، پیام‌ها، جلسات و فایل‌های صوتی، تصاویر تولیدشده، تنظیمات، مدل‌های برگزیده، پروفایل شخصی، حافظه و تاریخچه واردشده از Gemini (با چک‌سام SHA-256)."
                             } else {
-                                "Includes chats, messages, generated images, audio files, settings, favorites, personal profile, memory, and imported Gemini history (SHA-256 verified)."
+                                "Includes chats, messages, audio sessions & files, generated images, settings, favorites, personal profile, memory, and imported Gemini history (SHA-256 verified)."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -284,6 +286,25 @@ fun BackupRestoreScreen(
                                 modifier = Modifier.testTag("backup_encrypt_switch")
                             )
                         }
+
+                        Text(
+                            text = if (encryptBackup) {
+                                if (isPersian) {
+                                    "فرمت فایل خروجی: .aistudiobak (کانتینر رمزنگاری‌شده AES-256-GCM شامل آرشیو ZIP استاندارد)"
+                                } else {
+                                    "Output format: .aistudiobak (AES-256-GCM encrypted container wrapping a standard ZIP)"
+                                }
+                            } else {
+                                if (isPersian) {
+                                    "فرمت فایل خروجی: .zip (آرشیو ZIP استاندارد بدون رمزنگاری)"
+                                } else {
+                                    "Output format: .zip (Standard unencrypted ZIP archive)"
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("backup_format_hint")
+                        )
 
                         if (encryptBackup) {
                             OutlinedTextField(
@@ -411,13 +432,35 @@ fun BackupRestoreScreen(
                         }
                         Text(
                             text = if (isPersian) {
-                                "پیش از هر تغییری، ساختار فایل، رمزنگاری و امضای SHA-256 بررسی می‌شود و یک نسخه ایمنی (Rollback) از داده‌های فعلی ذخیره می‌گردد تا در صورت خطا هیچ داده‌ای از بین نرود."
+                                "فایل‌های رمزنگاری‌شده (.aistudiobak) و فایل‌های استاندارد (.zip) بدون نیاز به تغییر نام پشتیبانی می‌شوند. پیش از هر تغییری، ساختار فایل و چک‌سام SHA-256 بررسی شده و نسخه ایمنی Rollback ذخیره می‌گردد."
                             } else {
-                                "Every file is schema-checked and SHA-256 verified before touching data, with an automatic pre-restore safety rollback snapshot."
+                                "Both encrypted (.aistudiobak) and standard (.zip) backups are natively supported with SHA-256 verification and automatic pre-restore rollback."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        Text(
+                            text = if (isPersian) "حالت بازیابی (پیش‌فرض امن: ادغام بدون تکرار — MERGE_DEDUP):" else "Restore Mode (Safe Default: MERGE_DEDUP):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RestoreMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = selectedRestoreMode == mode,
+                                    onClick = { selectedRestoreMode = mode },
+                                    modifier = Modifier.testTag("restore_mode_${mode.name.lowercase()}"),
+                                    label = { Text(restoreModeLabel(mode, isPersian)) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = restoreModeDescription(selectedRestoreMode, isPersian),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
                         Button(
                             onClick = { openRestoreDocLauncher.launch(arrayOf("*/*")) },
                             enabled = !isBusy,
@@ -425,7 +468,7 @@ fun BackupRestoreScreen(
                         ) {
                             Icon(Icons.Outlined.FolderOpen, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isPersian) "انتخاب فایل بکاپ برای بررسی و بازیابی" else "Select Backup File to Inspect & Restore")
+                            Text(if (isPersian) "انتخاب فایل بکاپ (.aistudiobak یا .zip)" else "Select Backup File (.aistudiobak or .zip)")
                         }
 
                         lastRestoreReport?.let { rep ->
@@ -435,9 +478,9 @@ fun BackupRestoreScreen(
                             ) {
                                 Text(
                                     text = if (isPersian) {
-                                        "نتیجه آخرین بازیابی (${rep.mode.name}): ${rep.restoredChats} گفتگو · ${rep.restoredMessages} پیام · ${rep.restoredMediaFiles} فایل رسانه · ${rep.restoredImportedChats} تاریخچه واردشده"
+                                        "نتیجه آخرین بازیابی (${rep.mode.name}): ${rep.restoredChats} گفتگو · ${rep.restoredMessages} پیام · ${rep.restoredAudioSessions} جلسه صوتی · ${rep.restoredMediaFiles} فایل رسانه · ${rep.restoredImportedChats} تاریخچه واردشده"
                                     } else {
-                                        "Last restore (${rep.mode.name}): ${rep.restoredChats} chats · ${rep.restoredMessages} messages · ${rep.restoredMediaFiles} media · ${rep.restoredImportedChats} imported"
+                                        "Last restore (${rep.mode.name}): ${rep.restoredChats} chats · ${rep.restoredMessages} messages · ${rep.restoredAudioSessions} audio sessions · ${rep.restoredMediaFiles} media · ${rep.restoredImportedChats} imported"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(10.dp)
@@ -579,33 +622,35 @@ fun BackupRestoreScreen(
                 Text(if (isPersian) "تأیید و انتخاب حالت بازیابی" else "Confirm Restore Mode")
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = if (isPersian) {
-                            "امضای SHA-256 تأیید شد ✓\nتاریخ بکاپ: ${dateFormatter.format(Date(summary.manifest.createdAtMillis))}\n" +
-                                "محتوا: ${summary.manifest.chatsCount} گفتگو (${summary.manifest.messagesCount} پیام) · ${summary.manifest.mediaFilesCount} فایل رسانه · ${summary.manifest.memoriesCount} حافظه · ${summary.manifest.importedChatsCount} تاریخچه Gemini"
+                            "امضای SHA-256 تأیید شد ✓\nفرمت: ${if (summary.encrypted) ".aistudiobak (رمزنگاری AES-256)" else ".zip (استاندارد)"}\nتاریخ بکاپ: ${dateFormatter.format(Date(summary.manifest.createdAtMillis))}\n" +
+                                "محتوا: ${summary.manifest.chatsCount} گفتگو (${summary.manifest.messagesCount} پیام) · ${summary.manifest.audioSessionsCount} جلسه صوتی · ${summary.manifest.mediaFilesCount} فایل رسانه · ${summary.manifest.memoriesCount} حافظه · ${summary.manifest.importedChatsCount} تاریخچه Gemini"
                         } else {
-                            "SHA-256 Integrity Verified ✓\nDate: ${dateFormatter.format(Date(summary.manifest.createdAtMillis))}\n" +
-                                "Contents: ${summary.manifest.chatsCount} chats (${summary.manifest.messagesCount} msgs) · ${summary.manifest.mediaFilesCount} media · ${summary.manifest.memoriesCount} memories · ${summary.manifest.importedChatsCount} imported"
+                            "SHA-256 Integrity Verified ✓\nFormat: ${if (summary.encrypted) ".aistudiobak (AES-256)" else ".zip (Standard)"}\nDate: ${dateFormatter.format(Date(summary.manifest.createdAtMillis))}\n" +
+                                "Contents: ${summary.manifest.chatsCount} chats (${summary.manifest.messagesCount} msgs) · ${summary.manifest.audioSessionsCount} audio sessions · ${summary.manifest.mediaFilesCount} media · ${summary.manifest.memoriesCount} memories · ${summary.manifest.importedChatsCount} imported"
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         RestoreMode.entries.forEach { mode ->
-                            val lbl = when (mode) {
-                                RestoreMode.MERGE_DEDUP -> if (isPersian) "ادغام بدون تکرار" else "Merge"
-                                RestoreMode.REPLACE_ALL -> if (isPersian) "جایگزینی کامل" else "Replace All"
-                                RestoreMode.CHATS_ONLY -> if (isPersian) "فقط چت‌ها" else "Chats Only"
-                                RestoreMode.MEDIA_ONLY -> if (isPersian) "فقط فایل‌ها" else "Media Only"
-                                RestoreMode.SETTINGS_PROFILE_ONLY -> if (isPersian) "تنظیمات و پروفایل" else "Settings & Profile"
-                            }
                             FilterChip(
                                 selected = selectedRestoreMode == mode,
                                 onClick = { selectedRestoreMode = mode },
-                                label = { Text(lbl) }
+                                modifier = Modifier.testTag("dialog_restore_mode_${mode.name.lowercase()}"),
+                                label = { Text(restoreModeLabel(mode, isPersian)) }
                             )
                         }
                     }
+                    Text(
+                        text = restoreModeDescription(selectedRestoreMode, isPersian),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             },
             confirmButton = {
@@ -643,6 +688,42 @@ fun BackupRestoreScreen(
                 }
             }
         )
+    }
+}
+
+private fun restoreModeLabel(mode: RestoreMode, isPersian: Boolean): String = when (mode) {
+    RestoreMode.MERGE_DEDUP -> if (isPersian) "ادغام بدون تکرار (MERGE_DEDUP)" else "Merge (MERGE_DEDUP)"
+    RestoreMode.REPLACE_ALL -> if (isPersian) "جایگزینی کامل (REPLACE_ALL)" else "Replace All"
+    RestoreMode.CHATS_ONLY -> if (isPersian) "فقط چت‌ها" else "Chats Only"
+    RestoreMode.MEDIA_ONLY -> if (isPersian) "فقط فایل‌ها و صوت" else "Media & Audio"
+    RestoreMode.SETTINGS_PROFILE_ONLY -> if (isPersian) "تنظیمات و پروفایل" else "Settings & Profile"
+}
+
+private fun restoreModeDescription(mode: RestoreMode, isPersian: Boolean): String = when (mode) {
+    RestoreMode.MERGE_DEDUP -> if (isPersian) {
+        "حالت امن پیش‌فرض: داده‌های فعلی حفظ می‌شوند و موارد بکاپ بدون ایجاد تکراری یا خطای بازنویسی اضافه می‌گردند."
+    } else {
+        "Safe default: keeps existing items intact and merges missing chats, favorites, audio sessions, and files without duplicates."
+    }
+    RestoreMode.REPLACE_ALL -> if (isPersian) {
+        "داده‌های فعلی حساب با محتوای بکاپ جایگزین می‌شوند (نسخه ایمنی Rollback پیش از اجرا ذخیره می‌شود)."
+    } else {
+        "Replaces current account data with the backup contents (pre-restore rollback snapshot saved first)."
+    }
+    RestoreMode.CHATS_ONLY -> if (isPersian) {
+        "فقط گفتگوهای چت و تاریخچه واردشده Gemini بدون تکرار ادغام می‌شوند."
+    } else {
+        "Merges chat conversations and imported Gemini history only."
+    }
+    RestoreMode.MEDIA_ONLY -> if (isPersian) {
+        "فقط فایل‌های تصویری، فایل‌های صوتی ذخیره شده و جلسات صوتی بازیابی می‌شوند."
+    } else {
+        "Restores generated images, saved audio files, and audio session history."
+    }
+    RestoreMode.SETTINGS_PROFILE_ONLY -> if (isPersian) {
+        "فقط تنظیمات برنامه، مدل‌های برگزیده، ترجیحات صدا و پروفایل شخصی بازیابی می‌شوند."
+    } else {
+        "Restores app settings, favorite models, voice preferences, and Personal AI Profile."
     }
 }
 

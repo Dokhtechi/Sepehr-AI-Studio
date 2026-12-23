@@ -36,6 +36,7 @@ google-credentials*.json
 
 # Local Pre-Phase Backups & Exported Local APKs/AABs
 .phase4_backup/
+.incident_backup/
 phase4_backup_portable.zip
 *.apk
 *.aab

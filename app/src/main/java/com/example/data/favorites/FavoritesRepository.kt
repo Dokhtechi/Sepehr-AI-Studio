@@ -51,17 +51,31 @@ class FavoritesRepository(private val context: Context) {
         val path = "users/$uid/favorites/$docId"
         return runCatching {
             val cleanedNote = note?.trim()?.take(500)?.ifEmpty { null }
-            val payload = mapOf(
-                "userId" to uid,
-                "modelId" to model.id,
-                "category" to model.category.name,
-                "displayName" to model.displayNameEn.take(120),
-                "note" to cleanedNote,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null }
+            val docRef = favoritesCollection(uid).document(docId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "category" to model.category.name,
+                    "displayName" to model.displayNameEn.take(120),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanedNote != null) {
+                    updates["note"] = cleanedNote
+                }
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "modelId" to model.id,
+                    "category" to model.category.name,
+                    "displayName" to model.displayNameEn.take(120),
+                    "note" to cleanedNote,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
 
-            favoritesCollection(uid).document(docId).set(payload).await()
+                docRef.set(payload).await()
+            }
             Unit
         }.onFailure { error ->
             FirestoreErrorHandler.handleFirestoreError(error, FirestoreOperationType.CREATE, path)

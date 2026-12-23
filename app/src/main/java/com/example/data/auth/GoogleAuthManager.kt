@@ -136,6 +136,7 @@ class GoogleAuthManager(private val appContext: Context) {
 
     suspend fun signOut(uiContext: Context): Result<Unit> = withContext(NonCancellable) {
         runCatching {
+            val previousUidHash = maskUid(auth.currentUser?.uid)
             val credentialManager = CredentialManager.create(uiContext.findActivity() ?: appContext)
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
@@ -143,7 +144,26 @@ class GoogleAuthManager(private val appContext: Context) {
                 Log.w(TAG, "Credential state clear warning: ${e.message}")
             }
             auth.signOut()
+            Log.i(TAG, "Auth transition: signOut completed (prevUid=$previousUidHash)")
             Unit
+        }
+    }
+
+    /**
+     * Verifies that the currently active Firebase Auth UID matches [expectedUid] and ensures
+     * a valid ID token is attached before performing owner-scoped Firestore operations.
+     */
+    suspend fun verifyActiveUid(expectedUid: String, forceRefreshToken: Boolean = false): Result<String> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("No signed-in Google user."))
+        if (user.uid != expectedUid) {
+            return Result.failure(
+                SecurityException("Active Google account changed. Please retry with the active account.")
+            )
+        }
+        return runCatching {
+            user.getIdToken(forceRefreshToken).await()
+            user.uid
         }
     }
 
@@ -165,6 +185,14 @@ class GoogleAuthManager(private val appContext: Context) {
         val user = authResult.user
             ?: return GoogleSignInResult.Error("Firebase sign-in returned no user.")
 
+        // Force-refresh Firebase Auth ID token immediately after sign-in / account switch
+        // so Cloud Firestore attaches the new user's auth token before any listener or write starts.
+        runCatching { user.getIdToken(true).await() }
+            .onFailure { err ->
+                Log.w(TAG, "ID token refresh warning after sign-in (uid=${maskUid(user.uid)}): ${err.javaClass.simpleName}")
+            }
+
+        Log.i(TAG, "Auth transition: signIn completed (uid=${maskUid(user.uid)})")
         syncUserProfile(user)
         return GoogleSignInResult.Success(user)
     }
@@ -222,5 +250,12 @@ class GoogleAuthManager(private val appContext: Context) {
 
     companion object {
         private const val TAG = "GoogleAuthManager"
+
+        /** Privacy-safe non-reversible short UID fingerprint for diagnostic logs (never logs email or token). */
+        fun maskUid(uid: String?): String {
+            if (uid.isNullOrBlank()) return "none"
+            val hash = uid.hashCode().toUInt().toString(16).padStart(8, '0')
+            return "uid#$hash"
+        }
     }
 }

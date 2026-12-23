@@ -9,6 +9,7 @@ import com.example.domain.model.AudioSessionDoc
 import com.example.domain.model.AudioSessionType
 import com.example.domain.model.VoicePreferenceDoc
 import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -46,12 +47,25 @@ class AudioHistoryRepository(private val context: Context) {
         firestore.collection("users").document(userId).collection("voicePreferences")
 
     fun observeAudioSessions(userId: String): Flow<AudioHistoryState> = callbackFlow {
+        val activeUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        if (activeUid != null && activeUid != userId) {
+            Log.i(TAG, "Skipping audioSessions listener attach: active auth UID differs from target scope.")
+            close()
+            return@callbackFlow
+        }
         trySend(AudioHistoryState.Loading)
         val listener = sessionsCol(userId)
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .limit(100)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
+                    val currentUidNow = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                    if (currentUidNow != userId) {
+                        // Expected during sign-out or account switch teardown; never surface stale PERMISSION_DENIED.
+                        Log.i(TAG, "Ignoring audioSessions listener error after account change.")
+                        close()
+                        return@addSnapshotListener
+                    }
                     val info = FirestoreErrorHandler.handleFirestoreError(
                         exception = error,
                         operation = FirestoreOperationType.LIST,
@@ -71,9 +85,19 @@ class AudioHistoryRepository(private val context: Context) {
     }
 
     fun observeVoicePreferences(userId: String): Flow<List<VoicePreferenceDoc>> = callbackFlow {
+        val activeUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        if (activeUid != null && activeUid != userId) {
+            close()
+            return@callbackFlow
+        }
         val listener = voicesCol(userId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
+                    val currentUidNow = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                    if (currentUidNow != userId) {
+                        close()
+                        return@addSnapshotListener
+                    }
                     Log.w(TAG, "observeVoicePreferences error", error)
                     trySend(emptyList())
                     return@addSnapshotListener

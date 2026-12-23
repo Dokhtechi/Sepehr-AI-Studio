@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.auth
 import com.example.data.ai.GeminiChatEngine
 import com.example.data.ai.GeminiErrorClassifier
 import com.example.data.ai.GeminiStreamUpdate
@@ -272,6 +273,8 @@ class GeminiPlaygroundViewModel(
             chatHistoryRepository.observeConversations(userId)
                 .catch { cause ->
                     if (FirestoreErrorHandler.isRealCancellation(cause)) throw cause
+                    val activeUid = runCatching { com.google.firebase.Firebase.auth.currentUser?.uid }.getOrNull()
+                    if (activeUid != userId) return@catch
                     val structured = FirestoreErrorHandler.handleFirestoreError(
                         cause,
                         FirestoreOperationType.LIST,
@@ -283,6 +286,9 @@ class GeminiPlaygroundViewModel(
                 }
                 .collect { docs ->
                     conversationsFlow.value = docs
+                    if (localState.value.firestoreNotice != null) {
+                        localState.value = localState.value.copy(firestoreNotice = null)
+                    }
                 }
         }
     }
@@ -297,6 +303,8 @@ class GeminiPlaygroundViewModel(
                         chatHistoryRepository.observeMessages(userId, convId)
                             .catch { cause ->
                                 if (FirestoreErrorHandler.isRealCancellation(cause)) throw cause
+                                val activeUid = runCatching { com.google.firebase.Firebase.auth.currentUser?.uid }.getOrNull()
+                                if (activeUid != userId) return@catch
                                 val structured = FirestoreErrorHandler.handleFirestoreError(
                                     cause,
                                     FirestoreOperationType.LIST,

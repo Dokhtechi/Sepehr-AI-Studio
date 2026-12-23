@@ -163,6 +163,8 @@ class AudioStudioViewModel(
     private var analysisJob: Job? = null
     private var ttsJob: Job? = null
     private var previewJob: Job? = null
+    private var historyObserveJob: Job? = null
+    private var voicesObserveJob: Job? = null
 
     init {
         observeRegistryModels()
@@ -221,12 +223,14 @@ class AudioStudioViewModel(
     }
 
     private fun observeHistoryAndVoices() {
-        viewModelScope.launch {
+        historyObserveJob?.cancel()
+        voicesObserveJob?.cancel()
+        historyObserveJob = viewModelScope.launch {
             historyRepository.observeAudioSessions(userId).collect { state ->
                 _uiState.update { it.copy(historyState = state) }
             }
         }
-        viewModelScope.launch {
+        voicesObserveJob = viewModelScope.launch {
             historyRepository.observeVoicePreferences(userId).collect { list ->
                 val map = list.associateBy { it.voiceName }
                 val defaultPref = list.firstOrNull { it.defaultVoice }
@@ -239,6 +243,11 @@ class AudioStudioViewModel(
                 }
             }
         }
+    }
+
+    fun retryHistorySync() {
+        _uiState.update { it.copy(historyState = AudioHistoryState.Loading) }
+        observeHistoryAndVoices()
     }
 
     private fun observePlaybackProgress() {
@@ -830,6 +839,8 @@ class AudioStudioViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        historyObserveJob?.cancel()
+        voicesObserveJob?.cancel()
         analysisJob?.cancel()
         ttsJob?.cancel()
         previewJob?.cancel()

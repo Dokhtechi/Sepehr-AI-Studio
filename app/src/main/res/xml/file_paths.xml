@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="audio_exports"
+        path="audio_exports/" />
+    <files-path
+        name="saved_audio"
+        path="saved_audio/" />
+    <files-path
+        name="user_data"
+        path="user_data/" />
+    <cache-path
+        name="phase4_exports"
+        path="phase4_exports/" />
+</paths>

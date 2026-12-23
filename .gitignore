@@ -1,0 +1,44 @@
+# Gradle & Build Outputs
+.gradle/
+.kotlin/
+build/
+**/build/
+.build-outputs/
+.android-preview/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+*-debug.log
+
+# Local SDK & Environment Secrets
+local.properties
+.env
+.env.local
+.env.*.local
+
+# Signing Keystores & Private Credentials (NEVER commit to GitHub)
+debug.keystore
+debug.keystore.base64
+*.jks
+*.keystore
+*.p12
+*.pem
+*service-account*.json
+*firebase-adminsdk*.json
+google-credentials*.json
+
+# Local Pre-Phase Backups & Exported Local APKs/AABs
+.phase4_backup/
+phase4_backup_portable.zip
+*.apk
+*.aab
+
+# AI Studio Internal Workspace Metadata
+.aistudio/

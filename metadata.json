@@ -1,0 +1,6 @@
+{
+  "name": "AI Studio Mobile",
+  "description": "Mobile studio for Google AI Studio models across Gemini, Live, Images, Video, Audio, Music, Agents, and Gemma powered by Firebase AI Logic, App Check, and Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

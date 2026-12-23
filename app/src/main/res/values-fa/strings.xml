@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">AI Studio Mobile</string>
+    <string name="tagline">مرکز مدل‌ها و محیط اجرای Google AI Studio</string>
+    <string name="sign_in_with_google">ورود با حساب گوگل</string>
+    <string name="sign_out">خروج از حساب</string>
+    <string name="model_hub">مرکز مدل‌ها</string>
+    <string name="model_details">مشخصات مدل</string>
+    <string name="settings">تنظیمات</string>
+    <string name="search_models">جستجو در نام، شناسه یا قابلیت مدل‌ها…</string>
+    <string name="favorites">علاقه‌مندی‌ها</string>
+    <string name="refresh_registry">به‌روزرسانی فهرست مدل‌ها</string>
+</resources>

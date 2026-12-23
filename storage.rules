@@ -1,0 +1,47 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidSegment(segment) {
+      return segment is string
+        && segment.size() >= 1
+        && segment.size() <= 128
+        && segment.matches('^[a-zA-Z0-9_.\\-]+$');
+    }
+
+    // Phase 2 chat attachments — strict owner isolation + 50 MB size ceiling
+    match /users/{userId}/chat_attachments/{conversationId}/{fileName} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && isValidSegment(conversationId)
+        && isValidSegment(fileName)
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 50 * 1024 * 1024;
+      allow delete: if isOwner(userId);
+    }
+
+    // Phase 3 audio files — strict owner isolation + audio/* MIME + 50 MB size ceiling
+    match /users/{userId}/audio_files/{sessionId}/{fileName} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && isValidSegment(sessionId)
+        && isValidSegment(fileName)
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 50 * 1024 * 1024
+        && request.resource.contentType != null
+        && request.resource.contentType.matches('audio/.*');
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

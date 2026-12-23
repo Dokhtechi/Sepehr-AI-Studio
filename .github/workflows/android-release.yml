@@ -1,0 +1,134 @@
+name: Android GitHub Release (Manual / Tag)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Build type (use signed-release ONLY after adding Release Keystore Secrets)'
+        required: true
+        default: 'debug-prerelease'
+        type: choice
+        options:
+          - debug-prerelease
+          - signed-release
+      tag_name:
+        description: 'Release Tag (e.g. v4.7.0)'
+        required: true
+        default: 'v4.7.0'
+        type: string
+      changelog:
+        description: 'Release notes / changelog summary'
+        required: false
+        default: 'AI Studio Mobile Phase 4.7 build.'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish-release:
+    name: Test, Build & Create GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Configure Gradle & Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew executable & run full test suite
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Build Requested APK Variant
+        id: build_variant
+        env:
+          RELEASE_TYPE: ${{ github.event.inputs.release_type || 'debug-prerelease' }}
+          DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          REL_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          REL_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          REL_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          REL_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]//g')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          mkdir -p release_assets
+
+          if [ "$RELEASE_TYPE" = "signed-release" ]; then
+            if [ -z "$REL_KEYSTORE_B64" ] || [ -z "$REL_STORE_PASS" ] || [ -z "$REL_KEY_PASS" ]; then
+              echo "::error::Release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD) are missing. Refusing to fabricate a fake release keystore or publish an unsigned/debug APK as an official Release."
+              exit 1
+            fi
+            echo "$REL_KEYSTORE_B64" | base64 --decode > my-upload-key.jks
+            KEYSTORE_PATH="${PWD}/my-upload-key.jks" \
+            STORE_PASSWORD="$REL_STORE_PASS" \
+            KEY_PASSWORD="$REL_KEY_PASS" \
+            ./gradlew :app:assembleRelease --console=plain
+            rm -f my-upload-key.jks
+
+            APK_SRC="app/build/outputs/apk/release/app-release.apk"
+            if [ ! -s "$APK_SRC" ]; then
+              echo "::error::Signed Release APK was not generated at $APK_SRC"
+              exit 1
+            fi
+            OUT_NAME="AI-Studio-Mobile-v${VERSION_NAME}-b${VERSION_CODE}-release.apk"
+            cp "$APK_SRC" "release_assets/${OUT_NAME}"
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "release_label=Signed Release" >> "$GITHUB_OUTPUT"
+          else
+            if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+              echo "$DEBUG_KEYSTORE_B64" | base64 --decode > debug.keystore
+            else
+              keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            ./gradlew :app:assembleDebug --console=plain
+            APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+            if [ ! -s "$APK_SRC" ]; then
+              echo "::error::Debug APK was not generated at $APK_SRC"
+              exit 1
+            fi
+            OUT_NAME="AI-Studio-Mobile-v${VERSION_NAME}-b${VERSION_CODE}-DEBUG.apk"
+            cp "$APK_SRC" "release_assets/${OUT_NAME}"
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "release_label=Debug Pre-Release (NOT Signed Production Release)" >> "$GITHUB_OUTPUT"
+          fi
+
+          {
+            echo "apk_path=release_assets/${OUT_NAME}"
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${VERSION_CODE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          name: "AI Studio Mobile v${{ steps.build_variant.outputs.version_name }} (Build ${{ steps.build_variant.outputs.version_code }}) — ${{ steps.build_variant.outputs.release_label }}"
+          prerelease: ${{ steps.build_variant.outputs.is_prerelease == 'true' }}
+          files: ${{ steps.build_variant.outputs.apk_path }}
+          body: |
+            ### AI Studio Mobile — ${{ steps.build_variant.outputs.release_label }}
+            - **Version Name:** `${{ steps.build_variant.outputs.version_name }}`
+            - **Version Code:** `${{ steps.build_variant.outputs.version_code }}`
+            - **Commit SHA:** `${{ github.sha }}`
+            - **Tests:** All unit & Robolectric tests passed before packaging.
+
+            #### Changelog
+            ${{ github.event.inputs.changelog || 'Automated release build from Git tag.' }}

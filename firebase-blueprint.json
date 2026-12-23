@@ -1,0 +1,189 @@
+{
+  "databaseId": "ai-studio-android-androids-bca27234-b996-4933-95f2-d2befe5fae34",
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Google user profile document for AI Studio Mobile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "FavoriteModel": {
+      "title": "FavoriteModel",
+      "description": "A user-favorited model entry from the AI Studio Mobile Model Hub.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["GEMINI", "LIVE", "IMAGES", "VIDEO", "AUDIO", "MUSIC", "AGENTS", "GEMMA"]
+        },
+        "displayName": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "modelId", "category", "displayName", "createdAt", "updatedAt"]
+    },
+    "ChatConversation": {
+      "title": "ChatConversation",
+      "description": "A multi-turn Gemini Playground conversation with per-conversation model and generation settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "modelId": { "type": "string" },
+        "lastMessagePreview": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "temperature": { "type": "number" },
+        "topP": { "type": "number" },
+        "topK": { "type": "integer" },
+        "maxOutputTokens": { "type": "integer" },
+        "thinkingLevel": {
+          "type": "string",
+          "enum": ["NONE", "MINIMAL", "LOW", "MEDIUM", "HIGH"]
+        },
+        "systemInstruction": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "modelId",
+        "lastMessagePreview",
+        "messageCount",
+        "temperature",
+        "topP",
+        "topK",
+        "maxOutputTokens",
+        "thinkingLevel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single user or Gemini model message inside a conversation, storing attachment references/metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "modelId": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "STOPPED_PARTIAL", "ERROR"] },
+        "attachmentsJson": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "usedFailover": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "conversationId",
+        "role",
+        "text",
+        "modelId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AudioSession": {
+      "title": "AudioSession",
+      "description": "A Phase 3 Gemini Live, Audio Studio analysis, or Text-to-Speech session record with optional Firebase Storage audio link.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sessionType": {
+          "type": "string",
+          "enum": ["LIVE_VOICE", "AUDIO_ANALYSIS", "TTS_SINGLE", "TTS_DIALOGUE"]
+        },
+        "title": { "type": "string" },
+        "modelId": { "type": "string" },
+        "voiceName": { "type": "string" },
+        "secondaryVoiceName": { "type": "string" },
+        "language": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "transcriptJson": { "type": "string" },
+        "resultText": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "localFilePath": { "type": "string" },
+        "audioSavedToCloud": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "sessionType",
+        "title",
+        "modelId",
+        "language",
+        "durationSeconds",
+        "audioSavedToCloud",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VoicePreference": {
+      "title": "VoicePreference",
+      "description": "Per-user favorite and default voice settings for Gemini Live and TTS Voice Library.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "voiceName": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "defaultVoice": { "type": "boolean" },
+        "preferredLanguage": { "type": "string" },
+        "speechStyle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "voiceName",
+        "favorite",
+        "defaultVoice",
+        "preferredLanguage",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile document, strictly owner-scoped."
+    },
+    "/users/{userId}/favorites/{modelDocId}": {
+      "schema": { "$ref": "#/entities/FavoriteModel" },
+      "description": "Per-user favorited AI Studio models, strictly owner-scoped."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/ChatConversation" },
+      "description": "Per-user Gemini Playground conversations and settings, strictly owner-scoped."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Per-user messages and attachment metadata within a conversation, strictly owner-scoped."
+    },
+    "/users/{userId}/audioSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AudioSession" },
+      "description": "Per-user Live voice, Audio Studio analysis, and TTS history records, strictly owner-scoped."
+    },
+    "/users/{userId}/voicePreferences/{voiceId}": {
+      "schema": { "$ref": "#/entities/VoicePreference" },
+      "description": "Per-user favorite and default voice preferences, strictly owner-scoped."
+    }
+  }
+}

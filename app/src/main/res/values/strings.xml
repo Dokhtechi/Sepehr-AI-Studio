@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">AI Studio Mobile</string>
+    <string name="tagline">Google AI Studio Model Hub &amp; Runtime</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="model_hub">Model Hub</string>
+    <string name="model_details">Model Details</string>
+    <string name="settings">Settings</string>
+    <string name="search_models">Search models, IDs, or capabilities…</string>
+    <string name="favorites">Favorites</string>
+    <string name="refresh_registry">Refresh Registry</string>
+</resources>
